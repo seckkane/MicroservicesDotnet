@@ -1,0 +1,1116 @@
+dotnet new webapi -n PlatformService
+dotnet new webapi -n PlatformService --use-controllers
+
+
+Ce que ça génère automatiquement en .NET 8 :
+
+    Program.cs (modèle minimal hosting, sans Startup.cs)
+
+    Controllers/WeatherForecastController.cs (exemple de contrôleur)
+
+    appsettings.json, launchSettings.json (config de base)
+
+    Swagger préinstallé (🧪 accessible sur /swagger)
+
+Run and debug C# Launch Start u Project
+
+Dependancies
+
+dotnet add package AutoMapper.Extensions.Microsoft.DependencyInjection
+    AutoMapper est une librairie qui automatise le mapping entre objets, par exemple entre tes entités métiers et tes DTOs (Data Transfer Objects).
+
+    Ce mapping évite d’écrire à la main les copier-coller champ par champ.
+
+    Par exemple, convertir un UserEntity en UserDto facilement.
+
+    Microsoft Dependency Injection est le système qui gère la création et le cycle de vie des objets (services) dans ton application (via IServiceCollection).
+
+    Ce package permet d’enregistrer et configurer AutoMapper directement via DI, facilement dans ton Startup.cs ou Program.cs, par exemple avec :
+
+services.AddAutoMapper(typeof(Startup)); // ou un assembly spécifique
+
+
+dotnet add package Microsoft.EntityFrameworkCore
+EF Core est un ORM (Object-Relational Mapper), c’est-à-dire un outil qui te permet de travailler avec ta base de données via des objets C# au lieu d’écrire directement du SQL.
+Ce que ce package apporte :
+
+    Mapper tes classes C# (tes entités) aux tables de ta base de données.
+
+    Effectuer des opérations CRUD (Create, Read, Update, Delete) de façon simple avec LINQ.
+
+    Gérer les migrations de base de données pour évoluer la structure sans perdre les données.
+
+    Supporter plusieurs bases (SQL Server, SQLite, PostgreSQL, MySQL, etc., selon les providers).
+
+
+dotnet add package Microsoft.EntityFrameworkCore.Design
+Le package Microsoft.EntityFrameworkCore.Design est un outil complémentaire utilisé principalement au moment du développement pour aider à gérer Entity Framework Core, notamment pour :
+
+    Créer et appliquer les migrations (commandes comme dotnet ef migrations add ou dotnet ef database update).
+
+    Générer le code pour les migrations et le modèle de la base de données.
+
+    Fournir les outils nécessaires pour la conception et la gestion du modèle EF Core.
+
+
+
+dotnet add package Microsoft.EntityFrameworkCore.InMemory
+Il permet d’utiliser une base de données temporaire et volatile en mémoire, donc sans stockage persistant sur disque.
+
+Très utile pour les tests unitaires et tests d’intégration, car tu peux simuler la base de données sans avoir besoin d’un vrai serveur SQL.
+
+Tu peux effectuer des opérations CRUD en mémoire, mais données perdues dès que l’application s’arrête.
+
+
+dotnet add package Microsoft.EntityFrameworkCore.SqlServer
+Il permet à Entity Framework Core de communiquer avec une base de données SQL Server réelle.
+
+Il contient toutes les implémentations nécessaires pour que EF Core puisse générer des requêtes SQL adaptées à SQL Server, gérer les connexions, transactions, etc.
+
+Utilisé en production ou en développement quand tu as une vraie base SQL Server (locale ou distante).
+
+De base avec launch setting
+{
+  "$schema": "http://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "MyApp": {
+      "commandName": "Project",
+      "dotnetRunMessages": true,
+      "launchBrowser": false,
+      "applicationUrl": "https://localhost:5001;http://localhost:5000",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}
+
+
+					---- --- -----
+
+CLEAN ARCHITECTURE
+MODEL : MaClasse.cs
+DATA : AppDbContext.cs , IMaClasseRepos.cs, MaClasseRepos.cs, PrepDb.cs (Mig Manager)
+PrepDb.cs : son but est d’automatiser l’initialisation de la base de données quand l'application démarre.
+C’est une classe statique : on ne crée pas d’objet, on appelle directement les méthodes. ( Pepare Database Avec Configure Service )
+DepInj builder.Services.AddTransient<IMyFormatter, MyFormatter>();
+
+Dtos and AutoMapper Configure
+Profile pour definir les differents map possible et comment 
+
+On peut avoir plusieur implementations pour un meme service 
+// Interface
+public interface IMessageSender
+{
+    void Send(string message);
+}
+
+// Implementation 1
+public class EmailSender : IMessageSender
+{
+    public void Send(string message)
+    {
+        Console.WriteLine($"Email sent: {message}");
+    }
+}
+
+// Implementation 2
+public class SmsSender : IMessageSender
+{
+    public void Send(string message)
+    {
+        Console.WriteLine($"SMS sent: {message}");
+    }
+}
+
+// Service that uses all implementations
+public class NotificationService
+{
+    private readonly IEnumerable<IMessageSender> _senders;
+
+    public NotificationService(IEnumerable<IMessageSender> senders)
+    {
+        _senders = senders;
+    }
+
+    public void NotifyAll(string message)
+    {
+        foreach (var sender in _senders)
+        {
+            sender.Send(message);
+        }
+    }
+}
+
+// In Program.cs or Startup.cs
+builder.Services.AddTransient<IMessageSender, EmailSender>();
+builder.Services.AddTransient<IMessageSender, SmsSender>();
+builder.Services.AddTransient<NotificationService>();
+
+
+Donc la logique IPlatformRepos pour toutes les méthodes nécessaires et à implementer
+PlatformRepos pour les implementer et avec le _context par DI
+ensuite PlatformController pour utiliser le _repos et avoir accés aux méthodes de l'interface
+
+
+IPlatformRepo (interface)
+    Ne change jamais (ou très rarement).
+    Définit ce que le dépôt doit faire, pas comment.
+
+PlatformRepo (implémentation)
+    C’est ici que tu accèdes à la BDD concrète.
+    Tu peux remplacer EF, passer à Mongo, un fichier, ou même une API REST distante.
+    Tant que tu implémentes IPlatformRepo, ton contrôleur n’a rien à changer.
+
+ Controller
+    Il dépend de l'interface seulement.
+    Il ne sait pas (et ne doit pas savoir) comment les données sont récupérées.
+
+C’est ça le pouvoir de l’architecture propre (Clean Architecture) et de l’injection de dépendances.
+
+Model Prep DB
+using System;
+using System.Linq;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using MonProjet.Models;        // ⚠️ À adapter selon ton namespace
+using MonProjet.Data;          // ⚠️ Ton DbContext est ici normalement
+
+namespace MonProjet.Data
+{
+    // Classe statique pour préparer la base de données au démarrage
+    public static class PrepDb
+    {
+        // Cette méthode est appelée depuis Program.cs pour initialiser la BDD
+        public static void PrepPopulation(IApplicationBuilder app, bool isProd)
+        {
+            // Crée une portée de service (scope) pour accéder aux services comme le DbContext
+            using (var serviceScope = app.ApplicationServices.CreateScope())
+            {
+                // Appelle la méthode qui remplit la BDD avec des données initiales
+                SeedData(serviceScope.ServiceProvider.GetService<MonProjetContext>(), isProd);
+            }
+        }
+
+        // Méthode qui remplit la base avec des données si elle est vide
+        private static void SeedData(MonProjetContext context, bool isProd)
+        {
+            if (isProd)
+            {
+                Console.WriteLine("--> Applying SQL Server migrations...");
+
+                try
+                {
+                    // Applique automatiquement les migrations si elles existent
+                    context.Database.Migrate();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"--> Failed to run migrations: {ex.Message}");
+                }
+            }
+
+            // Vérifie s’il y a déjà des données
+            if (!context.Clients.Any())
+            {
+                Console.WriteLine("--> Seeding initial data...");
+
+                context.Clients.AddRange(
+                    new Client { Nom = "Client A", Email = "clienta@email.com" },
+                    new Client { Nom = "Client B", Email = "clientb@email.com" }
+                );
+
+                context.SaveChanges();
+            }
+            else
+            {
+                Console.WriteLine("--> Database already contains data.");
+            }
+        }
+    }
+}
+
+// Juste après app.Run() ou juste avant, ajoute :
+PrepDb.PrepPopulation(app, app.Environment.IsProduction());
+
+// app te permet de récupérer ce dont tu as besoin à la main (comme le DbContext)
+
+dotnet dev-certs https --trust pour verifier installer le certificat de securite
+
+// GET api/platforms/3  -> récupère une plateforme par id
+    [HttpGet("{id}", Name = "GetPlatformById")]
+
+// GET api/platforms/details/3  -> récupère des détails spécifiques sur la plateforme
+    [HttpGet("details/{id}")]
+
+KUBERNETES
+Tu pushes du code sur GitHub.
+Jenkins le détecte, construit ton image Docker.
+Il pousse cette image vers un registre (Docker Hub, Azure Container Registry…).
+Ensuite, Jenkins déclenche un déploiement sur Kubernetes (en appliquant un fichier YAML de déploiement).
+
+Pourquoi c’est pas intéressant sans orchestration automatique ?
+
+    C’est manuel et source d’erreurs.
+
+    Pas de répartition intelligente (équilibre de charge).
+
+    Pas de tolérance aux pannes (si un conteneur tombe, faut rerouter à la main).
+
+    Tu dois gérer les ports, les IP, les conteneurs… ça explose vite.
+
+C’est là que Kubernetes (ou autre orchestrateur) entre en jeu :
+
+    Il expose un point d’entrée unique (une IP + un port).
+
+    Il distribue automatiquement les requêtes aux différentes instances (pods) en fonction de la charge.
+
+    Il gère le cycle de vie des conteneurs (démarrage, arrêt, redémarrage automatique).
+
+    Il fait du scaling automatique en fonction du trafic.
+
+    Si une instance plante, il redirige les requêtes vers les autres, sans que toi tu fasses quoi que ce soit.
+
+En résumé :
+
+Docker seul = idéal pour développement local, tests, ou déploiements très simples.
+Docker + orchestrateur (Kubernetes) = idéal pour production, quand tu veux gérer plusieurs utilisateurs, montée en charge, haute disponibilité.
+
+
+docker --version verifie la version de docker et la configuration de la variable env
+docker info verifie que ca tourne
+kubectl get nodes Vérifie que Kubernetes fonctionne Tu verras un seul nœud, souvent nommé docker-desktop, et il sera en état Ready
+
+
+✅ Résumé des concepts
+1. Docker
+    Docker Engine : moteur qui exécute les conteneurs.
+    Dockerfile : script pour construire une image Docker (par ex. ton app .NET compilée).
+    Image Docker : version empaquetée de ton application + dépendances.
+    Conteneur Docker : instance d’une image, isolée et légère (comme un mini-serveur dédié à une app).
+
+2. Kubernetes
+    Kubernetes (K8s) : système pour déployer, gérer, faire scaler des conteneurs.
+    Cluster : un ensemble de machines (nœuds) orchestrées par Kubernetes.
+    Node : une machine (virtuelle ou réelle) dans le cluster ; ici c’est docker-desktop.
+    Pod : l’unité de base déployée par Kubernetes (souvent un conteneur).
+    Deployment : déclare comment exécuter les pods (scalabilité, restart, etc.).
+    Service : permet d’exposer des pods (vers d’autres pods ou vers l’extérieur).
+
+3. Cluster Docker Desktop
+    Tu as activé Kubernetes dans Docker Desktop, donc tu as un cluster local à un nœud (docker-desktop).
+    Ce cluster est opérationnel pour tester des déploiements en local.
+
+Résumé :
+Un cluster = plusieurs nodes
+Un node = plusieurs pods
+Un pod = 1 ou plusieurs conteneurs
+
+✅ Que fait Ingress ?
+Un Ingress agit comme une porte d’entrée unique dans le cluster, qui :
+    reçoit les requêtes entrantes (HTTP/HTTPS)
+    les redirige vers le bon service/pod
+    gère les routes (selon l’URL, les chemins, les domaines, etc.)
+    peut aussi gérer le SSL/TLS (HTTPS)
+
+➡️ Tu crées un Ingress qui dit :
+    Si l’URL contient /api/platforms, envoie vers platform-service
+    Si l’URL contient /api/commands, envoie vers command-service
+
+Ingress Controller
+    ❗ Un Ingress tout seul ne marche pas
+    Il te faut un Ingress Controller, qui est un pod spécial qui regarde les objets Ingress et applique les routes.
+
+Ingress	Objet K8s qui décrit les règles de routage HTTP/HTTPS
+Ingress Controller Pod qui applique ces règles (ex : NGINX)
+Service	Lie les pods au réseau interne de K8s
+LoadBalancer / NodePort	Autres méthodes pour exposer, mais moins souples
+
+
+📈 Horizontal Scaling (scalabilité horizontale)
+👉 On ajoute plus d'instances (pods) de l'application pour gérer plus de trafic.
+
+⬆️ Vertical Scaling (scalabilité verticale)
+👉 On augmente les ressources (RAM, CPU) du conteneur ou du node. 
+
+docker build -t seckkane/platformservice . le . veut dire dans le repertoire courant cree l'image docker
+docker images pour lister
+docker run -p 8080:80 -d seckkane/platformservice lance un conteneur à partir de ton image seckkane/platformservice
+Donc accessible avec 8080 depuis l'exterieur qui fait le mapping avec le port 80
+alors s'assurer que l'ap ecoute sur le port 80 en interne (peut etre defini avec le docker file)
+docker run --name monplatform -p 8080:80 -d seckkane/platformservice pour ajouter un nom et apres :
+docker stop monplatform
+docker start monplatform
+docker logs monplatform
+docker ps Si tu veux vérifier que le conteneur tourne bien et pour l'arrete docker stop puis idContainer
+docker ps -a Si tu veux voir tous les conteneurs (même arrêtés) :
+docker run cree toujour un nouveau container a la place faire docker start idContainer
+
+Cas d’usage :
+    Tu fais docker run une seule fois pour créer le conteneur.
+    Ensuite tu utilises :
+        docker stop <id> pour l’arrêter.
+        docker start <id> pour le relancer.  
+        docker rm <id> pour le supprimer s’il ne te sert plus.
+
+La commande docker push sert à envoyer une image Docker que tu as créée localement vers un registre Docker distant, 
+comme Docker Hub, afin qu’elle soit disponible ailleurs (serveur, CI/CD, cloud, etc.).
+docker push seckkane/platformservice
+docker login pour se connecter 
+
+a l'assaut de K8S
+Termes essentiels en Kubernetes
+🔹 Cluster
+Ensemble de machines (réelles ou virtuelles) qui exécutent Kubernetes.
+Contient au moins un nœud maître (control-plane) et des nœuds de travail (workers).
+
+🔹 Node
+Une machine (physique ou VM) dans le cluster.
+Chaque node exécute des Pods.
+Types :
+Control plane (master node) → gère le cluster (planifie, surveille, distribue).
+Worker node → exécute tes applications.
+
+🔹 Pod
+Plus petite unité déployable dans Kubernetes.
+Contient un ou plusieurs conteneurs qui partagent le même réseau et stockage.
+Si ton app = 1 microservice, alors 1 Pod = 1 conteneur généralement.
+
+🔹 ReplicaSet
+Ressource qui garantit qu’un certain nombre de Pods identiques sont toujours en cours d’exécution.
+Exemple : tu veux 3 copies de ton service pour absorber la charge.
+
+🔹 Deployment
+Décrit comment déployer et gérer tes Pods (nombre de replicas, image Docker à utiliser, stratégie de mise à jour).
+C’est le plus utilisé pour les apps.
+
+🔹 Service
+Permet d’exposer tes Pods de façon stable (même si les Pods changent d’IP).
+Types :
+ClusterIP (par défaut) → accessible uniquement à l’intérieur du cluster.
+NodePort → rend le service accessible depuis l’extérieur via un port du nœud.
+LoadBalancer → s’intègre avec un cloud provider pour exposer ton service via une IP publique.
+
+🔹 Ingress
+Ressource qui agit comme un reverse proxy / load balancer HTTP.
+Permet d’exposer plusieurs services via une même IP publique, en fonction du chemin ou du nom de domaine.
+Exemple :
+monsite.com/api → redirige vers Service A
+monsite.com/auth → redirige vers Service B
+
+👉 Beaucoup plus propre que d’ouvrir plein de NodePorts.
+
+🔹 ConfigMap
+Permet de stocker des paramètres de configuration (non sensibles).
+Exemple : URLs d’API, variables d’environnement.
+
+🔹 Secret
+Comme ConfigMap, mais pour des données sensibles (mots de passe, clés API).
+Encodé en Base64.
+
+🔹 PersistentVolume (PV)
+Ressource qui représente un stockage physique (disque, NFS, cloud storage).
+Ex : un disque dur relié à ton cluster.
+
+🔹 PersistentVolumeClaim (PVC)
+Demande faite par un Pod pour utiliser un PersistentVolume.
+Exemple : ton app dit "j’ai besoin de 5Go pour stocker mes données".
+
+🔹 Namespace
+Sert à isoler les ressources dans le cluster.
+Ex : dev, staging, prod.
+
+🔹 Horizontal Pod Autoscaler (HPA)
+Permet de scaler automatiquement le nombre de Pods en fonction de la charge (CPU, mémoire, requêtes).
+
+🔹 Vertical Scaling
+Augmenter les ressources (CPU/RAM) d’un Pod, au lieu de multiplier les Pods.
+ 
+créer le dossier k8s a la racine inf du projet Ex platforms-depl.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platforms-depl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: platformservice
+  template:
+    metadata:
+      labels:
+        app: platformservice
+    spec:
+      containers:
+        - name: platformservice
+          image: seckkane/platformservice:latest
+
+Verifier que kube marche et est active
+kubectl version
+apres dans k8s kubectl apply -f platforms-depl.yaml et tu vois deployment.apps/platforms-depl created
+Ce que fait cette commande concrètement dans ton cas :
+    Elle crée un Deployment appelé platforms-depl.
+    Ce déploiement demande à Kubernetes de :
+        Créer un Pod (ou plusieurs si replicas > 1),
+        Chaque Pod contenant un container Docker tournant avec l’image : seckkane/platformservice:latest.
+
+🔍 Pour vérifier le résultat :
+kubectl get deployments
+kubectl get pods
+kubectl describe deployment platforms-depl
+On peut aussi faire deleteDeployments
+PS C:\Users\LENOVO\OneDrive\Bureau\Microservices\K8S> kubectl apply -f platforms-depl.yaml  
+deployment.apps/platforms-depl created
+PS C:\Users\LENOVO\OneDrive\Bureau\Microservices\K8S> kubectl get deployments
+NAME             READY   UP-TO-DATE   AVAILABLE   AGE
+platforms-depl   1/1     1            1           6m20s
+PS C:\Users\LENOVO\OneDrive\Bureau\Microservices\K8S> kubectl get pods
+NAME                             READY   STATUS    RESTARTS   AGE
+platforms-depl-7696f5658-gn6p8   1/1     Running   0          6m42s
+PS C:\Users\LENOVO\OneDrive\Bureau\Microservices\K8S> kubectl describe deployment platforms-depl
+Name:                   platforms-depl
+Namespace:              default
+CreationTimestamp:      Tue, 29 Jul 2025 14:03:55 +0000
+Labels:                 <none>
+Annotations:            deployment.kubernetes.io/revision: 1
+Selector:               app=platformservice
+Replicas:               1 desired | 1 updated | 1 total | 1 available | 0 unavailable
+StrategyType:           RollingUpdate
+MinReadySeconds:        0
+RollingUpdateStrategy:  25% max unavailable, 25% max surge
+Pod Template:
+  Labels:  app=platformservice
+  Containers:
+   platformservice:
+    Image:         seckkane/platformservice:latest
+    Port:          <none>
+    Host Port:     <none>
+    Environment:   <none>
+    Mounts:        <none>
+  Volumes:         <none>
+  Node-Selectors:  <none>
+  Tolerations:     <none>
+Conditions:
+  Type           Status  Reason
+  ----           ------  ------
+  Available      True    MinimumReplicasAvailable
+  Progressing    True    NewReplicaSetAvailable
+OldReplicaSets:  <none>
+NewReplicaSet:   platforms-depl-7696f5658 (1/1 replicas created)
+Events:
+  Type    Reason             Age   From                   Message
+  ----    ------             ----  ----                   -------
+  Normal  ScalingReplicaSet  7m9s  deployment-controller  Scaled up replica set platforms-depl-7696f5658 from 0 to 1 
+
+on cree ce fichier pour exposer notre container dans le pod
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: platformnpservice-srv
+spec:
+  type: NodePort
+  selector:
+    app: platformservice
+  ports:
+    - name: platformservice
+      protocol: TCP
+      port: 8080
+      targetPort: 8080
+
+Chaque fois que tu modifies ton fichier YAML de Deployment (par exemple passer replicas: 1 → replicas: 3), Kubernetes ne prend pas la mise à jour automatiquement. A faire (kubectl apply -f platforms-depl.yaml)
+
+kubectl apply -f platform-np-srv.yaml
+et apres creation kubectl get services pour voir ce qui a été cree comme service aussi bien que le port qu'il expose
+
+
+Explications :
+
+port: 80
+Le port que le Service expose à l’intérieur du cluster pour les autres pods.
+Par exemple, si un autre Pod du cluster veut appeler ton service, il utilisera ce port.
+
+targetPort: 8080
+Le port sur lequel ton container écoute réellement.
+Kubernetes redirige le trafic du port (ou du nodePort) vers ce targetPort.
+
+nodePort: 30080
+Port sur lequel le Node (machine hôte ou Docker Desktop) exposera ton service.
+Depuis ton PC, tu peux maintenant faire :
+http://localhost:30080/api/platforms
+et Kubernetes redirigera vers le Pod correct.
+Chaque NodePort doit être unique sur le cluster (dans la plage 30000-32767 par défaut).
+
+Resume Rappels de ports (très important) :
+containerPort (déclaré dans le Pod) 👉 port où ton app écoute réellement (ici 8080).
+targetPort (dans le Service) 👉 le port du Pod vers lequel on envoie le trafic (souvent = containerPort).
+port (dans le Service) 👉 le port du Service visible à l’intérieur du cluster.
+nodePort (facultatif) 👉 le port sur le Node pour accéder depuis l’extérieur du cluster.
+
+Quand utiliser quoi ?
+
+ClusterIP : par défaut, communication interne entre microservices.
+NodePort : tests locaux (Postman ↔ cluster).
+LoadBalancer : prod sur cloud, IP publique simple.
+Ingress : prod avancée, une seule URL/SSL pour plusieurs services, routage par chemin/hôte.
+
+
+
+Sync and Async
+
+Communication synchronisée (synchronous messaging)
+🔹 Principe
+Un service appelle directement l’autre et attend la réponse immédiatement.
+Typiquement via HTTP REST ou gRPC.
+
+Communication asynchrone (asynchronous messaging)
+🔹 Principe
+Un service envoie un message dans une “file” ou un bus de messages et ne bloque pas.
+Le service destinataire traite le message quand il veut, indépendamment.
+Typiquement via RabbitMQ, Azure Service Bus, Kafka, NATS.
+
+
+Les deux types de tâches
+
+Tâches CPU-bound (calcul lourd) → nécessitent un vrai thread pour tourner (ex. boucles, algos).
+Tâches I/O-bound (lecture disque, appel HTTP, DB, etc.) → ne nécessitent aucun thread actif pendant l’attente.
+👉 Le cas des microservices (HTTP, DB, gRPC…) est I/O-bound.
+
+Analogie simple
+
+Imagine :
+
+Tu commandes un sandwich.
+Synchrone → tu attends debout devant le comptoir, tu bloques la file.
+Asynchrone → tu donnes ton numéro, tu t’assois. Le serveur appelle ton numéro quand c’est prêt.
+👉 Le sandwich n’a pas besoin de toi pour être préparé. Le cuisinier (ici : le système d’exploitation + la socket) s’en occupe.
+
+Pour les tâches CPU-bound (calculs lourds, compression, chiffrement, IA, rendu d’images, etc.) → async ne sert à rien, parce que le CPU doit réellement bosser, donc un thread reste occupé tout le temps
+
+Exemple concret CPU-bound
+public async Task<long> CalculateBigPrimeAsync()
+{
+    long result = CalculateBigPrime(); // un calcul qui prend 5s
+    return result;
+}
+
+Même si la méthode est marquée async,
+👉 le CPU est occupé 5 secondes sur un thread, et aucun await ne libère ce thread.
+👉 Donc c’est asynchrone dans le code, mais synchrone dans l’exécution.
+
+Règle d’or
+I/O-bound → utiliser async/await natif (HTTP, DB, etc.).
+CPU-bound → utiliser Task.Run pour déporter le calcul sur un autre thread, sinon tu bloques ton serveur web.
+
+
+Qu’est-ce qu’un Message Bus ?
+Un Message Bus est un intermédiaire (broker) qui permet à tes microservices de communiquer en s’envoyant des messages (au lieu d’appels HTTP directs).
+👉 C’est une infrastructure centrale qui gère la transmission, la mise en file d’attente et parfois la persistance des messages.
+
+Problème sans bus
+Si tu relies tes microservices directement en HTTP (synchrone) :
+Order Service appelle Inventory Service → il doit attendre la réponse.
+Si Inventory est en panne, Order échoue.
+Les dépendances sont fortes.
+
+Avec un Message Bus (asynchrone)
+Order Service publie un événement : OrderCreated.
+Ce message est placé dans le bus (Kafka, RabbitMQ, Azure Service Bus, etc.).
+Inventory Service s’abonne aux événements OrderCreated.
+Quand il reçoit le message, il met à jour son stock.
+👉 Si Inventory est en panne, le bus garde le message en attente.
+👉 Order Service n’attend pas → il continue son travail.
+
+
+Avantages
+✅ Découplage : services n’ont pas besoin de connaître l’adresse des autres.
+✅ Résilience : un service en panne peut rattraper les messages plus tard.
+✅ Scalabilité : plusieurs consommateurs peuvent traiter les mêmes messages.
+✅ Asynchronisme : pas de blocage, on publie et on oublie.
+
+
+Exemple visuel
+Product Service publie : "ProductCreated { Id=1, Name='Laptop' }".
+Inventory Service reçoit → réserve le stock.
+Billing Service reçoit → prépare la facture.
+Notification Service reçoit → envoie un email.
+👉 Tous réagissent au même événement indépendamment.
+
+
+Implémentations populaires
+🐇 RabbitMQ (queues + exchange, fiable et simple).
+🔥 Kafka (orienté flux d’événements, haute performance).
+☁️ Azure Service Bus, AWS SQS/SNS, Google Pub/Sub (cloud).
+🚦 MassTransit ou NServiceBus (abstraction en .NET pour RabbitMQ, Azure, etc.).
+
+
+Dans un projet microservices
+Tu commences souvent avec REST (HTTP, synchrone) pour les appels directs.
+Puis tu introduis un Message Bus pour les événements asynchrones (ex. "OrderCreated", "PaymentProcessed").
+Résultat : tu as une architecture hybride (synchrone pour certaines opérations critiques, asynchrone pour la communication événementielle).
+
+
+HttpCommandClient 
+Cette classe envoie un DTO JSON en POST vers un autre service.
+Le nom SyncDataServices.Http signifie appel synchrone inter-services (HTTP request/response).
+async/await est là uniquement pour ne pas bloquer le thread ASP.NET.
+
+Formulation simplifiée
+PlatformService est responsable de créer une nouvelle plateforme.
+Une fois la plateforme enregistrée, il informe immédiatement CommandService grâce à un appel HTTP synchrone via HttpCommandDataClient.
+CommandService reçoit la requête, exécute son action POST, puis renvoie une réponse 200.
+PlatformService logge le succès de l’opération : “Sync POST to CommandService was OK!”.
+
+On dockerise le second micro service pui on l'expose sur kubernetes
+docker build -t seckkane/commandsservice .
+Docker est sensible à la casse (majuscules/minuscules) dans les noms d’images → mais la convention officielle est tout en minuscules.
+
+le pousser sur docker hub docker push seckkane/commandsservice
+on le lance sur docker docker - run -p 8080:80 -d seckkane/commandsservice
+À l’intérieur du conteneur, ton application écoute sur le port 80.
+
+Sur ta machine (localhost), Docker redirige ce port vers 8080.
+
+Donc quand tu vas sur http://localhost:8080, Docker prend la requête et la fait passer dans le conteneur vers le port 80 où ton app écoute.
+
+C’est juste une redirection de port.
+
+a la fin de notre platform-depl.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: platforms-clusterip-srv
+spec:
+  type: ClusterIP
+  selector:
+    app: platformservice
+  ports:
+  - name: platformservice
+    protocol: TCP
+    port: 80
+    targetPort: 80
+
+kind: Service → On crée un Service, pas un Deployment.
+
+metadata:
+  name: platforms-clusterip-srv
+    name → Le nom de ton Service.
+    Ici : platforms-clusterip-srv → tu pourras t’y référer dans d’autres configs (Ingress, DNS interne, etc.).
+				  → Imperatif pour que 2 microservices communiquent en interne 
+
+spec:
+  type: ClusterIP
+    type: ClusterIP → C’est le type de Service le plus basique : il crée une IP interne au cluster que seuls les Pods du cluster peuvent atteindre.
+    Si tu voulais exposer ton app à l’extérieur, tu aurais mis NodePort ou LoadBalancer.
+
+selector:
+  app: platformservice
+
+Le Service doit savoir à quels Pods il doit envoyer le trafic.
+Ici, il regarde les Pods qui ont le label app: platformservice.
+Tous les Pods avec ce label vont recevoir le trafic équilibré par le Service.
+
+ports:
+- name: platformservice
+  protocol: TCP
+  port: 80
+  targetPort: 80
+    port: 80 → Le port interne du Service (IP du Service). C’est le port que les autres Pods vont utiliser pour appeler ton app.
+    targetPort: 80 → Le port dans le Pod où ton application écoute.
+    protocol: TCP → Protocole réseau.
+    name → Permet de référencer ce port par un nom si besoin.
+
+Exemple pratique :
+Ton Pod a une app qui écoute sur le port 80.
+Le Service crée une IP interne, aussi sur le port 80, qui redirige automatiquement vers tous les Pods platformservice.
+Si tu as 3 Pods (replicas), le Service fait du load balancing entre eux.
+
+Résumé simplifié
+
+Le Deployment gère les Pods.
+Le Service gère le réseau vers ces Pods, pour que d’autres Pods ou services puissent communiquer facilement.
+ClusterIP = accès interne seulement, port = port Service, targetPort = port Pod.
+Il permet aussi de load balancer automatiquement entre les replicas.
+
+donc les 2 yaml doivent avoir les memes donnees
+dev = "CommandService": "http://localhost:6000/api/c/platforms/"
+prod = "CommandService": "http://commands-clusterip-srv:80/api/c/platforms/"
+
+
+kubectl apply -f platforms-depl.yaml
+kubectl apply -f commands-depl.yaml  
+
+**************************************************************************************************************
+Exemple YAML : Service avec ClusterIP + NodePort
+apiVersion: v1
+kind: Service
+metadata:
+  name: myapp-srv
+spec:
+  type: NodePort
+  selector:
+    app: myapp
+  ports:
+    - port: 5000       # Port exposé par le Service (dans le cluster)
+      targetPort: 80   # Port du Pod (là où ton app écoute vraiment)
+      nodePort: 30080  # Port exposé sur ton PC / nœud Kubernetes
+
+Explication
+targetPort: 80 → ton app tourne dans le Pod, écoute sur le port 80 (Kestrel par défaut).
+port: 5000 → les autres Pods du cluster doivent utiliser http://myapp-srv:5000.
+nodePort: 30080 → depuis l’extérieur du cluster, tu peux appeler ton microservice avec :
+http://localhost:30080
+
+Résumé ultra simple
+targetPort = le port du Pod (application).
+port = le port du Service (dans le cluster).
+nodePort = le port exposé sur ta machine hôte (pour Postman / navigateur).
+
+Donc :
+Microservices internes → appellent http://myapp-srv:5000.
+Toi avec Postman → appelles http://localhost:30080.
+
+******************************************************************************************************************
+docker build -t seckkane/platformservice . on rebuild on repush
+docker push seckkane/platformservice
+kubectl rollout restart deployment platforms-dep
+
+
+Pour platformnpservice-srv : on avait besoin de tester depuis l’extérieur → donc NodePort.
+Pour commandsservice : tu l’utilises pour la communication interne seulement, donc ClusterIP suffit.
+Le Service n’a pas besoin d’être recréé à chaque modification de l’image ou de la configuration :
+Seul le Deployment doit créer de nouveaux Pods avec la nouvelle image.
+Le Service continuera à router le trafic vers les nouveaux Pods automatiquement.
+
+
+kubectl delete deployment platforms-depl
+kubectl delete deployment commands-depl
+
+kubectl delete service platforms-clusterip-srv
+kubectl delete service commands-clusterip-srv
+kubectl delete service platformnpservice-srv
+
+ou
+
+kubectl delete deployments --all
+kubectl delete services --all
+
+
+docker network create microservices-net
+build
+docker run -d --name platformservice -p 8080:80 seckkane/platformservice
+docker run -d --name commandsservice -p 8081:81 seckkane/commandsservice
+
+
+commands-clusterip-srv → utilisé pour communication interne Platform → Commands
+commandnpservice-srv → permet d’accéder directement à CommandsService depuis ton PC / Postman
+
+platforms-clusterip-srv → interne pour communication entre microservices
+platformnpservice-srv → accès externe depuis ton PC / Postman
+
+ports:
+    - name: commandsservice
+      protocol: TCP
+      port: 8081       # port interne exposé par le service
+      targetPort: 81   # port du conteneur
+      nodePort: 30081  # port fixe pour l’extérieur
+
+
+latest est juste un tag par défaut.
+Si tu ne changes pas le tag, Kubernetes voit toujours l’image comme latest.
+Mais attention : Kubernetes ne télécharge pas automatiquement une nouvelle image latest si l’ancien pod l’a déjà en cache.
+Donc pour être sûr que le pod utilise la nouvelle image, il faut soit :
+Changer le tag (v2, v3, …) et mettre à jour le manifest
+Ou forcer Kubernetes à redéployer l’image latest avec :
+      kubectl set image deployment/platforms-depl platformservice=seckkane/platformservice:latest
+      kubectl rollout restart deployment platforms-depl
+
+
+
+kubectl scale deployment platforms-depl --replicas=2
+kubectl scale deployment commands-depl --replicas=1
+
+
+Changement de code
+
+docker build -t seckkane/platformservice:latest .
+docker push seckkane/platformservice:latest
+kubectl set image deployment/platforms-depl platformservice=seckkane/platformservice:latest
+kubectl get pods
+
+Ajouter ingress NGINX
+kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.13.3/deploy/static/provider/cloud/deploy.yaml
+kubectl get pods -n ingress-nginx
+kubectl get services -n ingress-nginx
+
+Ingress NGINX dans Kubernetes
+
+Un Ingress dans Kubernetes, c’est une ressource qui définit les règles d’accès HTTP/HTTPS aux services internes de ton cluster.
+Il agit comme un reverse proxy ou une passerelle.
+Et Ingress NGINX est l’implémentation la plus utilisée : c’est un contrôleur d’Ingress basé sur NGINX.
+
+🧩 Pour comprendre simplement :
+Service ClusterIP
+Rend ton app accessible seulement à l’intérieur du cluster.
+Service NodePort
+Rend ton app accessible de l’extérieur via une IP de node + port exposé. Pas pratique en prod.
+Ingress + Ingress Controller (NGINX)
+Rend ton app accessible via un vrai nom de domaine / URL (ex: http://platform.local/api/...).
+Supporte TLS/HTTPS, path routing, host-based routing.
+
+ça va créer automatiquement un namespace appelé ingress-nginx.
+🔎 Pourquoi ?
+Un namespace dans Kubernetes est comme un "dossier" logique qui regroupe des ressources.
+Ici, toutes les ressources liées à l’Ingress Controller (Pods, Services, ConfigMaps, etc.) sont rangées dans ce namespace spécial ingress-nginx.
+Toi, tes microservices (platformservice, commandservice) sont probablement dans le namespace default, donc séparés.
+
+v1 = ressources de base (Pods, Services, ConfigMaps, etc.).
+apps/v1 = tout ce qui gère les workloads (Deployments, StatefulSets...).
+networking.k8s.io/v1 = ressources réseau (Ingress, NetworkPolicy...).
+batch/v1 = jobs, tâches planifiées.
+
+power shell
+notepad C:\Windows\System32\drivers\etc\hosts
+
+setting Sql Server after PV
+PV : le disque disponible.
+PVC : la demande d’un Pod pour un disque.
+StorageClass : la recette pour créer automatiquement des disques (backend de stockage).
+
+dans k8s local-pvc.yml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mssql-claim
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 200Mi
+ 
+ Ton PVC va s’appeler mssql-claim (il sera utilisé dans le Deployment de ton MSSQL).
+
+accessModes
+ReadWriteOnce (RWO) → le volume est monté en lecture/écriture par un seul nœud.
+ReadWriteMany (RWX) → plusieurs nœuds peuvent y accéder en lecture/écriture.
+ReadOnlyMany (ROX) → lecture seule par plusieurs nœuds.
+
+resources.requests.storage: 200Mi
+Tu demandes un volume de 200Mo. C’est suffisant pour un test mais très petit 
+pour une base SQL Server (souvent on met 1Gi minimum).
+kubectl get pvc //pour checker
+
+
+kubectl create secret generic mssql --from-literal=SA_PASSWORD="Ingenieur20@"
+Décomposition
+kubectl create secret → tu demandes à Kubernetes de créer un Secret (objet utilisé pour stocker des infos sensibles : mots de passe, clés, tokens…).
+generic → type de secret le plus basique (clé/valeur).
+mssql → c’est le nom du secret (ici tu l’appelles mssql).
+--from-literal=SA_PASSWORD="Ingenieur20@" → tu donnes une paire clé/valeur directement en ligne de commande :
+clé = SA_PASSWORD
+valeur = Ingenieur20@
+👉 Donc Kubernetes va créer un secret nommé mssql qui contient :
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mssql
+type: Opaque
+data:
+  SA_PASSWORD: SW5nZW5pZXVyMjBA  # <== valeur encodée en base64
+
+Bref : cette commande sert à stocker le mot de passe SA de SQL Server dans Kubernetes de manière sécurisée, pour ensuite l’utiliser dans ton Pod MSSQL.
+
+
+Les principaux types d’objets Kubernetes (kind)
+Kind	Usage principal	Notes
+Pod	L’unité de base d’exécution, contient 1 ou plusieurs containers	Éphémère par défaut, non recommandé pour stateful DB
+Deployment	Déployer et gérer des Pods stateless, gérer replicas et mises à jour	Permet replicas: N
+StatefulSet	Déployer des Pods stateful, avec identifiants stables et PV dédiés	Idéal pour bases de données et clusters
+DaemonSet	Déployer un Pod sur chaque Node	Par exemple pour monitoring/logging
+Job	Exécuter un Pod une seule fois, terminer après	Batch, scripts ponctuels
+CronJob	Exécuter un Job selon un planning	Type cron
+ReplicaSet	Garantir un nombre spécifique de Pods	Utilisé par Deployment en interne
+Service	Exposer un Pod ou un groupe de Pods	ClusterIP, NodePort, LoadBalancer, ExternalName
+Ingress	Route HTTP/HTTPS vers des Services	Nécessite Ingress Controller
+ConfigMap	Stocker configuration non sensible	Ex : fichiers config, variables
+Secret	Stocker info sensible	Ex : mot de passe, clé API
+PersistentVolume (PV)	Stockage durable dans le cluster	Peut être NFS, cloud, local…
+PersistentVolumeClaim (PVC)	Réservation d’un PV pour un Pod	PVC “consomme” un PV
+Namespace	Séparation logique dans le cluster	Permet isolation, quota
+
+Les types de Service Kubernetes
+Type	Description	Exemple d’usage
+ClusterIP	Expose le Service uniquement à l’intérieur du cluster	Communication interne entre Pods
+NodePort	Expose le Service sur un port fixe de chaque Node	Tester depuis l’extérieur sans LB
+LoadBalancer	Crée un LoadBalancer externe (cloud)	Exposer SQL, API, Web à internet
+ExternalName	Crée un alias DNS vers un service externe	Rediriger vers une DB externe ou API externe
+
+
+get services
+NAME                      TYPE           CLUSTER-IP       EXTERNAL-IP   PORT(S)          AGE
+commandnpservice-srv      NodePort       10.107.153.199   <none>        8081:30143/TCP   7d16h
+commands-clusterip-srv    ClusterIP      10.101.211.171   <none>        80/TCP           7d16h
+kubernetes                ClusterIP      10.96.0.1        <none>        443/TCP          68d
+mssql-clusterip-srv       ClusterIP      10.97.15.42      <none>        1433/TCP         64s
+mssql-loadbalancer        LoadBalancer   10.102.107.116   localhost     1433:30291/TCP   64s
+platformnpservice-srv     NodePort       10.97.17.244     <none>        8080:32559/TCP   7d16h
+platforms-clusterip-srv   ClusterIP      10.109.64.27     <none>        80/TCP           7d16h
+
+
+kubectl get pods --all-namespaces
+NAMESPACE       NAME                                        READY   STATUS    RESTARTS        AGE
+default         commands-depl-66cdbc75b5-jhjft              1/1     Running   0               3s
+default         mssql-depl-68cf584fc-pl2km                  1/1     Running   1 (9m12s ago)   13m
+default         platforms-depl-c57cf755f-mtrfp              1/1     Running   0               11s
+ingress-nginx   ingress-nginx-controller-86559dfd66-krfrm   1/1     Running   1 (9m ago)      15h
+kube-system     coredns-668d6bf9bc-nr7z5                    1/1     Running   8 (16h ago)     68d
+kube-system     coredns-668d6bf9bc-vhfp7                    1/1     Running   8 (16h ago)     68d
+kube-system     etcd-docker-desktop                         1/1     Running   8 (16h ago)     68d
+kube-system     kube-apiserver-docker-desktop               1/1     Running   8 (16h ago)     68d
+kube-system     kube-controller-manager-docker-desktop      1/1     Running   9 (16h ago)     68d
+kube-system     kube-proxy-vktww                            1/1     Running   7 (4d14h ago)   68d
+kube-system     kube-scheduler-docker-desktop               1/1     Running   8 (16h ago)     68d
+kube-system     storage-provisioner                         1/1     Running   17 (16h ago)    68d
+kube-system     vpnkit-controller                           1/1     Running   7 (4d14h ago)   68d
+
+
+wanna do a break ?
+kubectl scale deployment platforms-depl --replicas=1
+kubectl scale deployment commands-depl --replicas=1
+kubectl scale deployment mssql-depl --replicas=1
+kubectl scale deployment ingress-nginx-controller --replicas=1 -n ingress-nginx
+
+dotnet tool install --global dotnet-ef
+dotnet ef migrations add initialMigration
+
+apres modification du code
+docker build -t seckkane/platformservice . //on rebuild on repush
+docker push seckkane/platformservice
+kubectl rollout restart deployment platforms-depl // mettre a jour le depl pour utiliser la dern image
+
+
+Supposons que le client t’envoie :
+POST /api/c/platforms/5/commands
+Content-Type: application/json
+
+{
+  "howTo": "Restart service",
+  "commandLine": "systemctl restart nginx"
+}
+
+Ton api repond 
+HTTP/1.1 201 Created
+Location: /api/c/platforms/5/commands/12
+Content-Type: application/json
+
+{
+  "id": 12,
+  "howTo": "Restart service",
+  "commandLine": "systemctl restart nginx",
+  "platformId": 5
+}
+
+Le client sait immédiatement :
+Que la ressource a bien été créée ✅
+Et surtout où la retrouver (/api/c/platforms/5/commands/12)
+Même s’il ne garde pas le commandReadDto en mémoire, il pourra plus tard :
+
+GET /api/c/platforms/5/commands/12
+et retrouver cette même commande.
+
+Pourquoi c’est important (même si on a déjà les données)
+| Raison                      | Explication                                                                              |
+| --------------------------- | ---------------------------------------------------------------------------------------- |
+| 🧱 **Cohérence REST**       | REST spécifie qu’une création (`201 Created`) doit renvoyer l’URI de la ressource créée. |
+| 🔗 **Découvrabilité**       | Le client n’a pas besoin de deviner l’URL — le serveur lui donne la bonne.               |
+| 📍 **Lien unique**          | Le serveur reste maître de l’“adresse officielle” de chaque ressource.                   |
+| 🔐 **Séparation des rôles** | Le client ne sait pas comment l’URL est construite (ni la logique interne).              |
+| ♻️ **Réutilisation future** | Si le client veut recharger ou modifier la ressource plus tard, il a déjà le bon lien.   |
+
+Sans CreatedAtRoute ? Tu pourrais faire :
+return Ok(commandReadDto);
+
+Mais alors :
+Tu perds la sémantique REST (201 Created → plus précis que 200 OK)
+Le client ne saura pas automatiquement quelle est l’URL officielle pour ce nouvel élément.
+
+| Élément       | Rôle                                                    |
+| ------------- | ------------------------------------------------------- |
+| `201 Created` | Informe le client qu’une nouvelle ressource a été créée |
+| `Location:`   | Donne **l’URL officielle** de cette ressource           |
+| `Body JSON`   | Contient les **données de la ressource**                |
+
+Même si le client a déjà la ressource, CreatedAtRoute sert à lui dire où elle vit officiellement dans ton API
+c’est une question de bonne pratique REST et de découvrabilité
+
+
+RabbitMQ est un message broker (ou middleware de messagerie)
+👉 Il sert d’intermédiaire entre des applications qui veulent communiquer sans dépendre directement l’une de l’autre.
+
+En clair :
+RabbitMQ reçoit des messages d’un service, les stocke temporairement, puis les envoie à un autre service quand celui-ci est prêt.
+Sans RabbitMQ :
+Tes microservices doivent s’appeler directement (souvent via HTTP).
+Si un service est lent ou indisponible, ça bloque ou fait planter les autres.
+
+Avec RabbitMQ :
+Un service envoie un message (ex. “Nouvelle commande créée”).
+RabbitMQ le garde en file d’attente (queue).
+Un autre service le récupère plus tard, quand il est prêt.
+
+
+| Concept         | Description simple                                                                            |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| **Producer**    | Le service qui **envoie un message** (ex. ton `CommandService` après création d’une commande) |
+| **Queue**       | Une **file d’attente** où RabbitMQ stocke les messages                                        |
+| **Consumer**    | Le service qui **lit les messages** (ex. ton `NotificationService` ou `PlatformService`)      |
+| **Exchange**    | Le “répartiteur” : il décide **dans quelle queue** envoyer le message, selon des règles       |
+| **Routing key** | Une sorte d’étiquette pour diriger le message vers la bonne queue                             |
+
+
+Rôle d’un Exchange
+Quand un Producer envoie un message à RabbitMQ,
+➡️ il ne l’envoie pas directement à une queue.
+
+Il l’envoie d’abord à un Exchange,
+et c’est cet exchange qui décide à quelle(s) queue(s) le message sera envoyé.
+
+| Exchange    | Routage basé sur             | Exemple d’usage                   |
+| ----------- | ---------------------------- | --------------------------------- |
+| **Direct**  | Clé exacte                   | Message vers un service précis    |
+| **Fanout**  | Aucun (tout le monde reçoit) | Diffusion (broadcast)             |
+| **Topic**   | Motif (`*`, `#`)             | Événements à plusieurs niveaux    |
+| **Headers** | En-têtes (headers)           | Filtrage complexe sur métadonnées |
+
+
+Le port 5672 sert à la communication interservices,
+tandis que 15672 ne sert qu’à la visualisation / gestion (souvent en LoadBalancer ou NodePort si tu veux y accéder depuis ton navigateur).
+                                                         
+| Port      | Description                                       | Accès depuis                             |
+| --------- | ------------------------------------------------- | ---------------------------------------- |
+| **5672**  | Communication AMQP (messages entre microservices) | Les autres pods                          |
+| **15672** | Interface de gestion web RabbitMQ                 | Navigateur (via NodePort / LoadBalancer) |
+
+
+Ce YAML déploie RabbitMQ dans ton cluster Kubernetes.
+Il contient 3 ressources :
+
+Un Deployment (pour créer le pod RabbitMQ)
+Un Service de type ClusterIP (pour que les autres pods communiquent avec RabbitMQ dans le cluster)
+Un Service de type LoadBalancer (pour que toi, depuis ton PC, tu puisses accéder à l’interface web RabbitMQ)
+
+http://localhost:15672/#/ 
+guest
+guest
+
+dotnet add package RabbitMQ.Client
+
+dev
+"RabbitMQHost": "localhost",
+ "RabbitMQPort": "5672"
+prod
+"RabbitMQHost": "rabbitmq-clusterip-srv",
+"RabbitMQPort": "5672",
+

@@ -1,0 +1,20 @@
+version: '3.9'
+
+services:
+  platformservice:
+    build:
+      context: ./PlatformService
+      dockerfile: Dockerfile
+    container_name: platformservice
+    ports:
+      - "8080:80"
+    depends_on:
+      - commandsservice
+
+  commandsservice:
+    build:
+      context: ./CommandsService
+      dockerfile: Dockerfile
+    container_name: commandservice
+    ports:
+      - "8081:80"
